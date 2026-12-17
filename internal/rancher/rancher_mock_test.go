@@ -29,6 +29,7 @@ type MockRancherServer struct {
 	clusterConfigs  map[string]MockClusterConfig // cluster ID -> config with direct nodes
 	tokens          map[string]mockToken
 	kubeconfigToken string
+	noV1Login       bool // simulate Rancher v2.12 and older
 
 	// For tracking API calls
 	apiCalls []apiCall
@@ -117,6 +118,13 @@ func WithKubeconfigToken(token string) MockRancherServerOption {
 	}
 }
 
+// WithoutV1Login simulates Rancher v2.12 and older, which has no /v1-public/login
+func WithoutV1Login() MockRancherServerOption {
+	return func(s *MockRancherServer) {
+		s.noV1Login = true
+	}
+}
+
 // WithClusterDirectly configures a cluster with Downstream Directly nodes
 func WithClusterDirectly(clusterID string, nodes []MockDirectNode, caCert string) MockRancherServerOption {
 	return func(s *MockRancherServer) {
@@ -190,6 +198,8 @@ func (s *MockRancherServer) handleRequest(w http.ResponseWriter, r *http.Request
 	// Route to appropriate handler based on path and action
 	switch {
 	// Authentication endpoints (POST only, matching production behavior)
+	case path == V1LoginURL && r.Method == "POST" && !s.noV1Login:
+		s.handleLogin(w, r, "")
 	case strings.Contains(path, "/v3-public/localProviders/local") && action == "login" && r.Method == "POST":
 		s.handleLocalLogin(w, r)
 	case strings.Contains(path, "/v3-public/openLdapProviders/openldap") && action == "login" && r.Method == "POST":
@@ -236,6 +246,7 @@ func (s *MockRancherServer) handleLogin(w http.ResponseWriter, r *http.Request, 
 	r.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
 
 	var req struct {
+		Type         string `json:"type"`
 		Username     string `json:"username"`
 		Password     string `json:"password"`
 		ResponseType string `json:"responseType"`
@@ -245,6 +256,20 @@ func (s *MockRancherServer) handleLogin(w http.ResponseWriter, r *http.Request, 
 		s.recordCall(r.Method, r.URL.Path, r.URL.RawQuery, r.Header, bodyStr, http.StatusBadRequest)
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
+	}
+
+	// /v1-public/login picks the provider from the body's "type"
+	if authType == "" {
+		switch req.Type {
+		case "localProvider":
+			authType = AuthTypeLocal
+		case "openLdapProvider":
+			authType = AuthTypeLDAP
+		default:
+			s.recordCall(r.Method, r.URL.Path, r.URL.RawQuery, r.Header, bodyStr, http.StatusBadRequest)
+			http.Error(w, "Invalid provider type", http.StatusBadRequest)
+			return
+		}
 	}
 
 	// Verify user credentials
@@ -488,8 +513,71 @@ func TestMockRancherServer_LocalAuthentication(t *testing.T) {
 	calls := mockServer.GetAPICalls()
 	assert.Len(t, calls, 1)
 	assert.Equal(t, "POST", calls[0].Method)
-	assert.Contains(t, calls[0].Path, "/v3-public/localProviders/local")
+	assert.Equal(t, V1LoginURL, calls[0].Path)
+	assert.Contains(t, calls[0].Body, `"type":"localProvider"`)
 	assert.Equal(t, http.StatusCreated, calls[0].Response)
+}
+
+// TestMockRancherServer_LoginFallback covers the /v1-public -> /v3-public fallback
+func TestMockRancherServer_LoginFallback(t *testing.T) {
+	tests := []struct {
+		name      string
+		opts      []MockRancherServerOption
+		password  string
+		authType  AuthType
+		wantErr   string
+		wantPaths []string
+	}{
+		{
+			name:      "new Rancher LDAP uses v1 only",
+			authType:  AuthTypeLDAP,
+			password:  "pass",
+			wantPaths: []string{V1LoginURL},
+		},
+		{
+			name:      "old Rancher falls back to v3 on 404",
+			opts:      []MockRancherServerOption{WithoutV1Login()},
+			authType:  AuthTypeLocal,
+			password:  "pass",
+			wantPaths: []string{V1LoginURL, "/v3-public/localProviders/local"},
+		},
+		{
+			name:      "old Rancher LDAP falls back to v3 on 404",
+			opts:      []MockRancherServerOption{WithoutV1Login()},
+			authType:  AuthTypeLDAP,
+			password:  "pass",
+			wantPaths: []string{V1LoginURL, "/v3-public/openLdapProviders/openldap"},
+		},
+		{
+			name:      "wrong password on new Rancher does not fall back",
+			authType:  AuthTypeLDAP,
+			password:  "wrong",
+			wantErr:   "status 401",
+			wantPaths: []string{V1LoginURL},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := append([]MockRancherServerOption{WithMockUser("user", "pass", tt.authType)}, tt.opts...)
+			mockServer := NewMockRancherServer(opts...)
+			defer mockServer.Close()
+
+			token, err := getRancherToken(mockServer.URL(), "user", tt.password, tt.authType, mockServer.Client())
+
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+			} else {
+				assert.NoError(t, err)
+				assert.NotEmpty(t, token)
+			}
+			var paths []string
+			for _, c := range mockServer.GetAPICalls() {
+				paths = append(paths, c.Path)
+			}
+			assert.Equal(t, tt.wantPaths, paths)
+		})
+	}
 }
 
 // TestMockRancherServer_LDAPAuthentication tests LDAP auth via mock server

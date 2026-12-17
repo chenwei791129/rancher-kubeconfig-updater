@@ -15,49 +15,54 @@ const (
 )
 
 const (
+	V1LoginURL    = "/v1-public/login"
 	LDAPLoginURL  = "/v3-public/openLdapProviders/openldap?action=login"
 	LocalLoginURL = "/v3-public/localProviders/local?action=login"
 )
 
-// getRancherToken authenticates with Rancher and returns an API token
-// POST /v3-public/openLdapProviders/openldap?action=login or /v3-public/localProviders/local?action=login
+// getRancherToken authenticates with Rancher and returns an API token.
+// It tries POST /v1-public/login (Rancher v2.13+) and falls back to the
+// deprecated /v3-public provider login only on 404, i.e. Rancher v2.12 and
+// older (see docs/adr/0001-login-via-v1-public-with-v3-public-fallback.md).
 func getRancherToken(baseurl, username, password string, authType AuthType, httpClient HTTPClient) (string, error) {
 	type loginResponse struct {
 		Token string `json:"token"`
 	}
 
-	// Prepare login request body
-	body := map[string]string{
-		"username":     username,
-		"password":     password,
-		"responseType": "json",
-	}
-	jsonBody, err := json.Marshal(body)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal request body: %w", err)
-	}
-
-	// Select login URL based on auth type
-	var loginURL string
+	var providerType, v3LoginURL string
 	switch authType {
 	case AuthTypeLDAP:
-		loginURL = LDAPLoginURL
+		providerType, v3LoginURL = "openLdapProvider", LDAPLoginURL
 	case AuthTypeLocal:
-		loginURL = LocalLoginURL
+		providerType, v3LoginURL = "localProvider", LocalLoginURL
 	default:
 		return "", fmt.Errorf("invalid auth type: %s", authType)
 	}
 
-	url := fmt.Sprintf("%s%s", baseurl, loginURL)
-
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonBody))
+	// /v3-public ignores "type", so the same body works for both endpoints
+	jsonBody, err := json.Marshal(map[string]string{
+		"type":         providerType,
+		"username":     username,
+		"password":     password,
+		"responseType": "json",
+	})
 	if err != nil {
-		return "", fmt.Errorf("failed to create request: %w", err)
+		return "", fmt.Errorf("failed to marshal request body: %w", err)
 	}
 
-	req.Header.Set("Content-Type", "application/json")
+	post := func(loginURL string) ([]byte, int, error) {
+		req, err := http.NewRequest("POST", baseurl+loginURL, bytes.NewReader(jsonBody))
+		if err != nil {
+			return nil, 0, fmt.Errorf("failed to create request: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		return doRequest(httpClient, req)
+	}
 
-	respBody, respCode, err := doRequest(httpClient, req)
+	respBody, respCode, err := post(V1LoginURL)
+	if err == nil && respCode == http.StatusNotFound {
+		respBody, respCode, err = post(v3LoginURL)
+	}
 	if err != nil {
 		return "", err
 	}
