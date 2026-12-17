@@ -96,8 +96,7 @@ func TestNewClient_WithHTTPTest(t *testing.T) {
 	// Create fake Rancher API server
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Verify login request contract
-		assert.Equal(t, "/v3-public/localProviders/local", r.URL.Path)
-		assert.Equal(t, "login", r.URL.Query().Get("action"))
+		assert.Equal(t, "/v1-public/login", r.URL.Path) // literal on purpose: guards the constant against typos
 		assert.Equal(t, "POST", r.Method)
 		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
 
@@ -302,8 +301,9 @@ func TestGetClusterKubeconfig_Error(t *testing.T) {
 func TestGetRancherToken_Local(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Verify Local login endpoint
-		assert.Contains(t, r.URL.Path, "/v3-public/localProviders/local")
-		assert.Equal(t, "login", r.URL.Query().Get("action"))
+		assert.Equal(t, V1LoginURL, r.URL.Path)
+		body, _ := io.ReadAll(r.Body)
+		assert.Contains(t, string(body), `"type":"localProvider"`)
 
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"token": "local-token-123"}`))
@@ -326,8 +326,9 @@ func TestGetRancherToken_Local(t *testing.T) {
 func TestGetRancherToken_LDAP(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Verify LDAP login endpoint
-		assert.Contains(t, r.URL.Path, "/v3-public/openLdapProviders/openldap")
-		assert.Equal(t, "login", r.URL.Query().Get("action"))
+		assert.Equal(t, V1LoginURL, r.URL.Path)
+		body, _ := io.ReadAll(r.Body)
+		assert.Contains(t, string(body), `"type":"openLdapProvider"`)
 
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"token": "ldap-token-abc"}`))
