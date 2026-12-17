@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/chenwei791129/rancher-kubeconfig-updater/compare/v1.12.0...v1.13.0) (2026-12-17)
+
+
+### Features
+
+* log in via /v1-public/login with /v3-public fallback ([#103](https://github.com/chenwei791129/rancher-kubeconfig-updater/issues/103)) ([a4bcc93](https://github.com/chenwei791129/rancher-kubeconfig-updater/commit/a4bcc9351289df25ef25f70f87cf055fe3a04016))
+
 ## [1.12.0](https://github.com/chenwei791129/rancher-kubeconfig-updater/compare/v1.11.0...v1.12.0) (2026-05-20)
 
 
