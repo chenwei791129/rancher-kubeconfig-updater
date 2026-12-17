@@ -64,12 +64,7 @@ jobs:
           # parses these strings back into the FixedFileInfo numeric struct so both the
           # human-visible File Properties rows and the numeric resource fields agree.
           VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.0"
-          go tool goversioninfo \
-            -platform-specific \
-            -file-version="$VERSION" \
-            -product-version="$VERSION" \
-            -propagate-ver-strings \
-            versioninfo.json
+          make versioninfo GOVERSIONINFO_FLAGS="-file-version=$VERSION -product-version=$VERSION -propagate-ver-strings"
 
       - name: Build binary
         env:

@@ -73,17 +73,17 @@ The repository SHALL keep a single source-of-truth resource configuration file `
 ---
 ### Requirement: Resource generation invoked from build entry points
 
-The local `make build` target and the CI `release-please.yml` Windows matrix build SHALL invoke `goversioninfo` via the project's `go tool` mechanism (added through `go get -tool github.com/josephspurrier/goversioninfo/cmd/goversioninfo`) before invoking `go build`. The local invocation uses the `//go:generate` directive in `main.go` (executed by `go generate ./...`) and produces the artefact with `versioninfo.json`'s static placeholder version. The CI invocation parses the release tag (semver `vX.Y.Z`) into integer major / minor / patch components and passes them as `-ver-major=X -ver-minor=Y -ver-patch=Z` flags to `goversioninfo`, overriding the JSON placeholder so the released binary advertises its real version. On non-Windows matrix rows the resource generation step is skipped (the `.syso` is unused there).
+The local `make build` target and the CI `release-please.yml` Windows matrix build SHALL invoke `goversioninfo` via `go tool` from its dedicated tool module (`tools/goversioninfo/go.mod`, passed with `-modfile`) before invoking `go build`. The local invocation uses the `//go:generate` directive in `main.go` (executed by `go generate ./...`) and produces the artefact with `versioninfo.json`'s static placeholder version. The CI invocation runs `make versioninfo`, parsing the release tag (semver `vX.Y.Z`) into `X.Y.Z.0` and passing it through `GOVERSIONINFO_FLAGS` as `-file-version`, `-product-version` and `-propagate-ver-strings`, overriding the JSON placeholder so the released binary advertises its real version. On non-Windows matrix rows the resource generation step is skipped (the `.syso` is unused there).
 
 #### Scenario: Local make build embeds placeholder version
 
-- **WHEN** a developer with the `goversioninfo` tool resolved (via `go mod download` of `go.mod` tool deps) runs `make build` on a Windows host
+- **WHEN** a developer with the `goversioninfo` tool resolved (via `go tool -modfile=tools/goversioninfo/go.mod`) runs `make build` on a Windows host
 - **THEN** `go generate ./...` runs first, `resource_windows_amd64.syso` is produced from `versioninfo.json` with `0.0.0.0` versions, and `go build .` then links it into the binary; the resulting `rancher-kubeconfig-updater.exe` exhibits the asInvoker manifest behaviour and the placeholder version in File Properties
 
 #### Scenario: CI build injects release tag into version fields
 
 - **WHEN** release-please publishes tag `v1.4.0` and the `build-and-upload` job runs the `goos=windows goarch=amd64` matrix row
-- **THEN** the workflow parses `v1.4.0` into `1`, `4`, `0`, invokes `go tool goversioninfo -platform-specific -ver-major=1 -ver-minor=4 -ver-patch=0 versioninfo.json` to produce `resource_windows_amd64.syso`, and the subsequent `go build` links a binary whose File Properties show `1.4.0.0` for both FileVersion and ProductVersion
+- **THEN** the workflow parses `v1.4.0` into `1.4.0.0`, runs `make versioninfo` which invokes `goversioninfo -platform-specific -file-version=1.4.0.0 -product-version=1.4.0.0 -propagate-ver-strings versioninfo.json` to produce `resource_windows_amd64.syso`, and the subsequent `go build` links a binary whose File Properties show `1.4.0.0` for both FileVersion and ProductVersion
 
 #### Scenario: Non-Windows CI rows skip generation
 

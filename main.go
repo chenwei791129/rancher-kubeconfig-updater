@@ -1,6 +1,6 @@
 package main
 
-//go:generate go tool goversioninfo -platform-specific versioninfo.json
+//go:generate go tool -modfile=tools/goversioninfo/go.mod goversioninfo -platform-specific versioninfo.json
 
 import (
 	"os"
