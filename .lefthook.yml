@@ -4,6 +4,9 @@
 #   https://lefthook.dev/configuration/
 #
 
+# Git hooks append arguments to this command, so invoke lefthook directly.
+lefthook: go tool -modfile=tools/lefthook/go.mod lefthook
+
 pre-push:
   commands:
     test:
@@ -12,7 +15,7 @@ pre-push:
 pre-commit:
   commands:
     golangci-lint:
-      run: go tool golangci-lint run
+      run: make lint
     cloc:
       only:
         - run: command -v cloc > /dev/null
